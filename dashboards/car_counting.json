@@ -98,7 +98,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT lpad(hour::text, 2, '0') || ':00' AS \"Hour\", AVG(max_count) AS \"Avg cars\"\nFROM (\n  SELECT date_trunc('minute', ts) AS minute,\n         EXTRACT(HOUR FROM ts AT TIME ZONE 'America/New_York')::int AS hour,\n         MAX(count) AS max_count\n  FROM car_counting\n  WHERE $__timeFilter(ts)\n  GROUP BY 1, 2\n) per_minute\nGROUP BY hour\nORDER BY (hour + 12) % 24",
+          "rawSql": "SELECT lpad(hour::text, 2, '0') || ':00' AS \"Hour\", SUM(avg_count) AS \"Avg cars\"\nFROM (\n  SELECT camera, hour, AVG(max_count) AS avg_count\n  FROM (\n    SELECT camera,\n           date_trunc('minute', ts) AS minute,\n           EXTRACT(HOUR FROM ts AT TIME ZONE 'America/New_York')::int AS hour,\n           MAX(count) AS max_count\n    FROM car_counting\n    WHERE $__timeFilter(ts)\n    GROUP BY 1, 2, 3\n  ) per_minute\n  GROUP BY camera, hour\n) per_camera\nGROUP BY hour\nORDER BY (hour + 12) % 24",
           "refId": "A"
         }
       ],
@@ -115,7 +115,7 @@
           "mode": "single"
         }
       },
-      "description": "Per-minute peak, averaged by local hour, starting at noon.",
+      "description": "Each camera's per-minute peak, averaged by local hour, then summed across cameras. Starts at noon.",
       "id": 2
     },
     {
