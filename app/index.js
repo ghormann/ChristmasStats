@@ -1,3 +1,8 @@
+// mqtt-packet 9.x permanently caches a tiny buffer per distinct packet length,
+// each pinning a whole block of Node's shared Buffer pool (64 KB in Node 24).
+// Smaller blocks shrink that leak about 8x. Remove once mqtt uses mqtt-packet 10.
+Buffer.poolSize = 8192;
+
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
@@ -27,6 +32,13 @@ function validateConfig(config) {
     }
 }
 
+// If memory grows, this shows where: heapUsed is JS objects, arrayBuffers is Buffers.
+function logMemory() {
+    const mb = Object.entries(process.memoryUsage())
+        .map(([name, bytes]) => `${name}=${(bytes / 1024 / 1024).toFixed(1)}MB`);
+    console.log(`Memory: ${mb.join(' ')}`);
+}
+
 const start = async () => {
     const configPath = path.resolve('greglights_config.json');
     console.log("reading config from ", configPath);
@@ -41,6 +53,9 @@ const start = async () => {
 
     console.log('Starting MQTT');
     mymqtt.init(config);
+
+    logMemory();
+    setInterval(logMemory, 60 * 60 * 1000); // every hour
 };
 
 start().catch((err) => {
