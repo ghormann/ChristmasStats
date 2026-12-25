@@ -17,6 +17,8 @@ var cache_yearPower = {
 };
 
 var config = {};
+var client = null;
+var timers = [];
 
 // nameQueue arrives every ~2s and name_estimate every ~1s; only keep rows
 // that say something new, plus a heartbeat so flat periods are visible.
@@ -394,22 +396,22 @@ function init(cfg) {
     //let CA = [fs.readFileSync(config["ca_file"])];
 
     // Publish results on Startup and every 1 minute
-    setTimeout(publishResults, 5000);
-    setInterval(publishResults, 60000); // every 1 minutes
+    timers.push(setTimeout(publishResults, 5000));
+    timers.push(setInterval(publishResults, 60000)); // every 1 minutes
     //setInterval(publishResults, 10000); // debug
 
     // Reload daily power on startup and every 240 minutes, and reset it
     // as soon as the show day rolls over at 1:00 AM Eastern.
-    setTimeout(refreshDailyPower, 5000);
-    setInterval(refreshDailyPower, 60000 * 240);
-    setInterval(function () {
+    timers.push(setTimeout(refreshDailyPower, 5000));
+    timers.push(setInterval(refreshDailyPower, 60000 * 240));
+    timers.push(setInterval(function () {
         if (power_day !== null && showDayKey() !== power_day) {
             refreshDailyPower();
         }
-    }, 60000);
+    }, 60000));
 
     // Publish Daily power every 2 seconds
-    setInterval(publishTodayPower, 2000);
+    timers.push(setInterval(publishTodayPower, 2000));
 
     let options = {
         host: config["host"],
@@ -454,4 +456,15 @@ function init(cfg) {
     });
 }
 
+// Disconnects without ending the broker session (clean: false), so QoS>0
+// messages are queued for the next instance.
+async function stop() {
+    timers.forEach(t => clearTimeout(t)); // also clears intervals
+    timers = [];
+    if (client) {
+        await new Promise(resolve => client.end(false, {}, resolve));
+    }
+}
+
 module.exports.init = init;
+module.exports.stop = stop;
