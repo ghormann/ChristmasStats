@@ -7,6 +7,14 @@ async function connect() {
     console.log('Connected to PostgreSQL');
 }
 
+// pool.end() drops queries still waiting for a connection, so let them finish first.
+async function close() {
+    while (pool.waitingCount > 0 || pool.idleCount < pool.totalCount) {
+        await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    await pool.end();
+}
+
 async function insertPower(song, sensor, total, data) {
     await pool.query(
         'INSERT INTO power (song, sensor, total, s1, s2, s3, s4, s5, s6, s7, s8, s9) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)',
@@ -285,6 +293,7 @@ async function getSeasonTotals(minutes) {
 
 module.exports = {
     connect,
+    close,
     insertName,
     insertSnowmanVote,
     getTopNames,

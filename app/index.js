@@ -58,6 +58,33 @@ const start = async () => {
     setInterval(logMemory, 60 * 60 * 1000); // every hour
 };
 
+// Without this, Node ignores SIGTERM as a container's PID 1. Kubernetes then waits
+// 30s to kill the old pod, which fights the new one for the MQTT client ID.
+const SHUTDOWN_TIMEOUT_MS = 20000; // must stay under the 30s Kubernetes grace period
+let shuttingDown = false;
+
+async function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`${signal} received, shutting down`);
+    setTimeout(() => {
+        console.error('Shutdown timed out, exiting with work unfinished');
+        process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS);
+    try {
+        await mymqtt.stop();
+        await db.close(); // after MQTT, so everything received gets saved
+        console.log('Shutdown complete');
+        process.exit(0);
+    } catch (err) {
+        console.error('Shutdown failed:', err);
+        process.exit(1);
+    }
+}
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
 start().catch((err) => {
     console.error('Startup failed:', err);
     process.exit(1);
