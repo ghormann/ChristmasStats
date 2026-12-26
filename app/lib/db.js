@@ -150,12 +150,20 @@ async function getTopButtons(minutes) {
 // boundary is computed in America/New_York explicitly (handles DST).
 async function getPowerToday() {
     const { rows } = await pool.query(
-        `SELECT COUNT(1)::int cnt, SUM(total)::float8 tot, MIN(ts) mints FROM power
-         WHERE ts > (date_trunc('day', (NOW() AT TIME ZONE 'America/New_York') - INTERVAL '1 hour')
-                     + INTERVAL '1 hour') AT TIME ZONE 'America/New_York'`
+        `SELECT COALESCE(SUM(cnt), 0)::int cnt,
+                COALESCE(SUM(amps * seconds), 0)::float8 amp_seconds,
+                COALESCE(SUM(seconds), 0)::float8 seconds
+         FROM (
+             SELECT AVG(total) amps, COUNT(1) cnt,
+                    LEAST(60, EXTRACT(EPOCH FROM NOW() - time_bucket('1 minute', ts))) seconds
+             FROM power
+             WHERE ts > (date_trunc('day', (NOW() AT TIME ZONE 'America/New_York') - INTERVAL '1 hour')
+                         + INTERVAL '1 hour') AT TIME ZONE 'America/New_York'
+             GROUP BY time_bucket('1 minute', ts)
+         ) per_minute`
     );
     const r = rows[0];
-    return { total: r.tot, cnt: r.cnt, mints: r.mints };
+    return { ampSeconds: r.amp_seconds, seconds: r.seconds, cnt: r.cnt };
 }
 
 // Playlists that are real songs, not interstitials or test sequences.
@@ -192,35 +200,55 @@ async function getUniqueVoters(seasonMinutes) {
     }));
 }
 
+// Readings arrive a little slower than once a second, so counting each one as
+// a second under-reports usage. Instead, average each minute and count it as
+// 60 seconds. Minutes with no readings (outages) count as nothing.
+// Only whole minutes are included, so a partial one is never counted as 60s.
+const WHOLE_MINUTES = `ts >= date_trunc('minute', NOW()) - ($1 * INTERVAL '1 minute')
+               AND ts < date_trunc('minute', NOW())`;
+
+function powerUsage(ampSeconds, seconds) {
+    const wattSeconds = Math.round(115 * ampSeconds * 100) / 100;
+    return {
+        wattSeconds,
+        minutes: Math.round((seconds / 60) * 100) / 100,
+        kwh:     Math.round((wattSeconds / 3600000) * 100) / 100,
+        avgWatt: Math.round((ampSeconds / seconds) * 115 * 100) / 100,
+    };
+}
+
 async function getTotalPower(minutes) {
     const { rows } = await pool.query(
-        `SELECT SUM(total)::float8 power_total, AVG(total)::float8 power_average, COUNT(1)::int cnt FROM power WHERE ts > NOW() - ($1 * INTERVAL '1 minute')`,
+        `SELECT SUM(amps * 60)::float8 amp_seconds, (COUNT(1) * 60)::int seconds
+         FROM (
+             SELECT AVG(total) amps FROM power
+             WHERE ${WHOLE_MINUTES}
+             GROUP BY time_bucket('1 minute', ts)
+         ) per_minute`,
         [minutes]
     );
     const r = rows[0];
-    if (!r.power_total) return null;
-    const wattSeconds = Math.round(115 * r.power_total * 100) / 100;
-    const mins       = Math.round((r.cnt / 60) * 100) / 100;
-    const kwh        = Math.round((wattSeconds / 3600000) * 100) / 100;
-    const avgWatt    = Math.round((r.power_average * 115) * 100) / 100;
-    return { wattSeconds, minutes: mins, kwh, avgWatt };
+    if (!r.amp_seconds) return null;
+    return powerUsage(r.amp_seconds, r.seconds);
 }
 
+// A minute can span two songs, so each song gets its share of the 60 seconds
+// based on its share of that minute's readings.
 async function getSongPower(minutes) {
     const { rows } = await pool.query(
-        `SELECT song, SUM(total)::float8 power_total, AVG(total)::float8 power_average, COUNT(1)::int cnt FROM power
-         WHERE ts > NOW() - ($1 * INTERVAL '1 minute')
-         AND song NOT LIKE 'Test%' AND song NOT LIKE 'Internal%' AND song NOT LIKE 'Midnight%'
+        `SELECT song, SUM(amps * 60 / minute_cnt)::float8 amp_seconds, SUM(cnt * 60 / minute_cnt)::float8 seconds
+         FROM (
+             SELECT song, SUM(total) amps, COUNT(1) cnt,
+                    SUM(COUNT(1)) OVER (PARTITION BY time_bucket('1 minute', ts)) minute_cnt
+             FROM power
+             WHERE ${WHOLE_MINUTES}
+             GROUP BY time_bucket('1 minute', ts), song
+         ) per_minute
+         WHERE song NOT LIKE 'Test%' AND song NOT LIKE 'Internal%' AND song NOT LIKE 'Midnight%'
          GROUP BY song ORDER BY 2 DESC`,
         [minutes]
     );
-    return rows.map(r => {
-        const wattSeconds = Math.round(115 * r.power_total * 100) / 100;
-        const mins        = Math.round((r.cnt / 60) * 100) / 100;
-        const kwh         = Math.round((wattSeconds / 3600000) * 100) / 100;
-        const avgWatt     = Math.round((r.power_average * 115) * 100) / 100;
-        return { song: r.song, wattSeconds, minutes: mins, kwh, avgWatt };
-    });
+    return rows.map(r => ({ song: r.song, ...powerUsage(r.amp_seconds, r.seconds) }));
 }
 
 async function getTopVotes(minutes) {

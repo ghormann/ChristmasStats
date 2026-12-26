@@ -7,9 +7,15 @@ const { createRecorder } = require("./recorder.js");
 var current_status = "Unknown";
 var current_song = "Unknown";
 var today_power = {
-    total: 0,
+    ampSeconds: 0,
+    seconds: 0,
     cnt: 0,
 };
+
+// Each reading counts for the time since the previous one, up to this limit
+// so an outage is not counted as usage.
+const MAX_READING_GAP_SECONDS = 5;
+var last_power_ts = null;
 
 var cache_yearPower = {
     when: 0,
@@ -37,8 +43,13 @@ var handlers = [
                     total += e;
                 });
 
-                today_power.total = today_power.total + total;
-                today_power.cnt = today_power.cnt + 1;
+                let now = Date.now();
+                let seconds = last_power_ts === null ? 0
+                    : Math.min(Math.max((now - last_power_ts) / 1000, 0), MAX_READING_GAP_SECONDS);
+                last_power_ts = now;
+                today_power.ampSeconds += total * seconds;
+                today_power.seconds += seconds;
+                today_power.cnt += 1;
                 db.insertPower(current_song, sensor, total, data);
             } catch (e) {
                 console.log(e);
@@ -281,8 +292,8 @@ var handlers = [
 
 function publishTodayPower() {
     let topic = '/christmas/todayPower';
-    let wattSeconds = 115 * today_power.total;
-    let hours = today_power.cnt / 3600;
+    let wattSeconds = 115 * today_power.ampSeconds;
+    let hours = today_power.seconds / 3600;
     let kwh = wattSeconds / 3600000;
     let dollars = kwh * config.pricePerKWH;
     let cnt = today_power.cnt;
