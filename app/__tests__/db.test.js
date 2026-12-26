@@ -133,18 +133,24 @@ describe('getTopSnowmenVotes', () => {
 describe('getTotalPower', () => {
     it('returns computed power fields without dollars', async () => {
         mockQuery.mockResolvedValue({
-            rows: [{ power_total: '100', power_average: '10', cnt: '360' }],
+            rows: [{ amp_seconds: 72000, seconds: 3600 }],
         });
         const result = await db.getTotalPower(60);
-        expect(result).toHaveProperty('kwh');
-        expect(result).toHaveProperty('wattSeconds');
-        expect(result).toHaveProperty('minutes');
-        expect(result).toHaveProperty('avgWatt');
-        expect(result).not.toHaveProperty('dollars');
+        // 20 amps for an hour at 115 volts
+        expect(result).toEqual({ wattSeconds: 8280000, minutes: 60, kwh: 2.3, avgWatt: 2300 });
+    });
+
+    it('only covers whole minutes, so a partial one is not counted as 60 seconds', async () => {
+        mockQuery.mockResolvedValue({ rows: [{ amp_seconds: null, seconds: 0 }] });
+        await db.getTotalPower(60);
+        const [sql, params] = mockQuery.mock.calls[0];
+        expect(sql).toContain("ts >= date_trunc('minute', NOW()) - ($1 * INTERVAL '1 minute')");
+        expect(sql).toContain("ts < date_trunc('minute', NOW())");
+        expect(params).toEqual([60]);
     });
 
     it('returns null when no rows', async () => {
-        mockQuery.mockResolvedValue({ rows: [{ power_total: null, power_average: null, cnt: '0' }] });
+        mockQuery.mockResolvedValue({ rows: [{ amp_seconds: null, seconds: 0 }] });
         const result = await db.getTotalPower(60);
         expect(result).toBeNull();
     });
@@ -153,13 +159,13 @@ describe('getTotalPower', () => {
 describe('getSongPower', () => {
     it('returns array with computed fields without dollars', async () => {
         mockQuery.mockResolvedValue({
-            rows: [{ song: 'Jingle_Bells', power_total: '50', power_average: '5', cnt: '180' }],
+            rows: [{ song: 'Jingle_Bells', amp_seconds: 5400, seconds: 180 }],
         });
         const result = await db.getSongPower(60);
-        expect(result).toHaveLength(1);
-        expect(result[0]).toHaveProperty('song', 'Jingle_Bells');
-        expect(result[0]).toHaveProperty('kwh');
-        expect(result[0]).not.toHaveProperty('dollars');
+        // 30 amps for 3 minutes at 115 volts
+        expect(result).toEqual([
+            { song: 'Jingle_Bells', wattSeconds: 621000, minutes: 3, kwh: 0.17, avgWatt: 3450 },
+        ]);
     });
 });
 
@@ -215,16 +221,14 @@ describe('getSeasonTotals', () => {
 describe('getPowerToday', () => {
     it('returns today power summary', async () => {
         mockQuery.mockResolvedValue({
-            rows: [{ cnt: '100', tot: '500', mints: new Date() }],
+            rows: [{ cnt: 100, amp_seconds: 2090, seconds: 104.5 }],
         });
         const result = await db.getPowerToday();
-        expect(result).toHaveProperty('total');
-        expect(result).toHaveProperty('cnt');
-        expect(result).toHaveProperty('mints');
+        expect(result).toEqual({ ampSeconds: 2090, seconds: 104.5, cnt: 100 });
     });
 
     it('starts the day at 1:00 AM Eastern', async () => {
-        mockQuery.mockResolvedValue({ rows: [{ cnt: 0, tot: null, mints: null }] });
+        mockQuery.mockResolvedValue({ rows: [{ cnt: 0, amp_seconds: 0, seconds: 0 }] });
         await db.getPowerToday();
         const sql = mockQuery.mock.calls[0][0];
         expect(sql).toContain("America/New_York");
