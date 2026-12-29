@@ -165,6 +165,7 @@ Pre-built Grafana dashboard JSON files are in the `dashboards/` directory:
 | `name_queue.json`    | Name queue vs. website visitors and cars, generator actions |
 | `name_wait.json`     | Quoted vs. actual name wait                                 |
 | `sms.json`           | Texts by result, top non-approved names, locations          |
+| `phone_numbers.json` | Unique and new phone numbers per day                        |
 | `data_health.json`   | Last row per table, sensor device and camera                |
 
 Import them via Grafana → Dashboards → Import, pointed at your TimescaleDB datasource.
